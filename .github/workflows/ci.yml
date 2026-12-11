@@ -1,0 +1,239 @@
+# CI/CD pipeline
+#
+#   pull request -> lint + test -> helm lint -> build + scan image -> deploy to a
+#                   throwaway Kubernetes (kind) cluster and run smoke tests
+#   push to main -> all of the above, then push the image to GHCR and bump the
+#                   image tag in helm/taskflow/values-dev.yaml (GitOps: Argo CD
+#                   sees the commit and rolls out the new version)
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  test:
+    name: Lint & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: app/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r app/requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Unit tests with coverage
+        run: pytest --cov-report=xml
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+
+  helm:
+    name: Helm lint & manifest validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+
+      - name: helm lint
+        run: |
+          helm lint helm/taskflow
+          helm lint helm/taskflow -f helm/taskflow/values-dev.yaml
+          helm lint helm/taskflow -f helm/taskflow/values-prod.yaml
+
+      - name: Validate rendered manifests against the Kubernetes schema
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          for values in values.yaml values-dev.yaml values-prod.yaml; do
+            echo "--- $values"
+            helm template taskflow helm/taskflow -f helm/taskflow/$values \
+              | ./kubeconform -strict -summary -ignore-missing-schemas
+          done
+
+  build:
+    name: Build & scan image
+    needs: [test, helm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: taskflow:ci
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test the container
+        run: |
+          docker run -d --name taskflow -p 8000:8000 taskflow:ci
+          for i in $(seq 1 30); do
+            curl -fsS localhost:8000/readyz && break
+            sleep 1
+          done
+          curl -fsS -X POST -H 'Content-Type: application/json' -d '{"title":"ci"}' localhost:8000/api/tasks
+          curl -fsS localhost:8000/metrics | grep taskflow_tasks_created_total
+          docker logs taskflow
+          docker rm -f taskflow
+
+      - name: Scan image for vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: taskflow:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Save image for the next job
+        run: docker save taskflow:ci -o taskflow-image.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taskflow-image
+          path: taskflow-image.tar
+          retention-days: 1
+
+  e2e:
+    name: Deploy to kind & end-to-end test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: taskflow-image
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: taskflow
+
+      - name: Load image into kind
+        run: |
+          docker load -i taskflow-image.tar
+          kind load docker-image taskflow:ci --name taskflow
+
+      - name: Install the Helm chart
+        run: |
+          helm upgrade --install taskflow helm/taskflow \
+            -f helm/taskflow/values-dev.yaml \
+            --set image.repository=taskflow \
+            --set image.tag=ci \
+            --set image.pullPolicy=Never \
+            --namespace taskflow --create-namespace \
+            --wait --timeout 5m
+
+      - name: Run helm tests
+        run: helm test taskflow -n taskflow --logs
+
+      - name: Debug info on failure
+        if: failure()
+        run: |
+          kubectl get all -n taskflow
+          kubectl describe pods -n taskflow
+          kubectl logs -n taskflow -l app.kubernetes.io/name=taskflow --all-containers --tail=100
+
+  publish:
+    name: Push image to GHCR
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: e2e
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compute tags
+        id: vars
+        run: |
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_NAME,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
+            ${{ steps.vars.outputs.image }}:latest
+          cache-from: type=gha
+
+  gitops-update:
+    name: Update dev image tag (GitOps)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set image.tag in values-dev.yaml
+        env:
+          TAG: ${{ needs.publish.outputs.tag }}
+        run: |
+          yq -i '.image.tag = strenv(TAG)' helm/taskflow/values-dev.yaml
+          git diff
+
+      - name: Commit and push
+        env:
+          TAG: ${{ needs.publish.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add helm/taskflow/values-dev.yaml
+          git diff --cached --quiet && exit 0
+          git commit -m "deploy(dev): taskflow ${TAG} [skip ci]"
+          git push

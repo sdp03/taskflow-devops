@@ -1,0 +1,8 @@
+# Local 3-node Kubernetes cluster: kind create cluster --config k8s/kind-config.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: taskflow
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskFlow</title>
+  <style>
+    :root { --ink:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#2f6fed; --bg:#f7f8fa; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+    main { max-width: 640px; margin: 48px auto; padding: 0 20px; }
+    h1 { margin: 0 0 4px; font-size: 28px; }
+    .meta { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+    .meta code { background:#eef1f6; padding:1px 6px; border-radius:4px; }
+    form { display:flex; gap:8px; margin-bottom: 16px; }
+    input[type=text] { flex:1; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-size:15px; }
+    button { padding:10px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-size:15px; cursor:pointer; }
+    ul { list-style:none; padding:0; margin:0; background:#fff; border:1px solid var(--line); border-radius:10px; }
+    li { display:flex; align-items:center; gap:10px; padding:12px 14px; border-bottom:1px solid var(--line); }
+    li:last-child { border-bottom:0; }
+    li.done span { text-decoration: line-through; color: var(--muted); }
+    li span { flex:1; }
+    .del { background:none; color:var(--muted); padding:4px 8px; }
+    .empty { padding:16px; color:var(--muted); text-align:center; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>TaskFlow</h1>
+  <div class="meta">
+    version <code>{{ version }}</code> · env <code>{{ environment }}</code> · served by <code>{{ hostname }}</code>
+  </div>
+  <form id="new-task">
+    <input type="text" id="title" placeholder="What needs doing?" maxlength="200" required>
+    <button type="submit">Add</button>
+  </form>
+  <ul id="tasks"><li class="empty">Loading…</li></ul>
+</main>
+<script>
+  const list = document.getElementById("tasks");
+
+  async function load() {
+    const res = await fetch("/api/tasks");
+    const tasks = await res.json();
+    list.innerHTML = "";
+    if (!tasks.length) { list.innerHTML = '<li class="empty">No tasks yet.</li>'; return; }
+    for (const t of tasks) {
+      const li = document.createElement("li");
+      if (t.done) li.className = "done";
+      const box = document.createElement("input");
+      box.type = "checkbox"; box.checked = t.done;
+      box.onchange = () => api("PATCH", t.id, { done: box.checked });
+      const span = document.createElement("span"); span.textContent = t.title;
+      const del = document.createElement("button"); del.className = "del"; del.textContent = "✕";
+      del.onclick = () => api("DELETE", t.id);
+      li.append(box, span, del); list.append(li);
+    }
+  }
+
+  async function api(method, id, body) {
+    await fetch(`/api/tasks/${id}`, {
+      method, headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    load();
+  }
+
+  document.getElementById("new-task").onsubmit = async (e) => {
+    e.preventDefault();
+    const input = document.getElementById("title");
+    await fetch("/api/tasks", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: input.value }),
+    });
+    input.value = ""; load();
+  };
+
+  load();
+</script>
+</body>
+</html>

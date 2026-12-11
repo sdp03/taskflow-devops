@@ -1,0 +1,30 @@
+# Production on EKS: managed database (RDS), ingress, autoscaling, Prometheus Operator.
+app:
+  env: production
+  existingDatabaseSecret: taskflow-database   # create from AWS Secrets Manager / External Secrets
+postgres:
+  enabled: false
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: taskflow.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+serviceMonitor:
+  enabled: true
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: taskflow
+              app.kubernetes.io/component: api
