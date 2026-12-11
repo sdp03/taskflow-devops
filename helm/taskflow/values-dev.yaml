@@ -7,3 +7,5 @@ podDisruptionBudget:
 app:
   env: dev
   logLevel: DEBUG
+image:
+  tag: sha-329c2d8
