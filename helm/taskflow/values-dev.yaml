@@ -1,0 +1,9 @@
+# Dev / kind cluster: small and cheap.
+replicaCount: 1
+autoscaling:
+  enabled: false
+podDisruptionBudget:
+  enabled: false
+app:
+  env: dev
+  logLevel: DEBUG

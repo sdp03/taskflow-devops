@@ -1,0 +1,101 @@
+# Default values for the TaskFlow chart.
+# Override per environment with -f values-dev.yaml / values-prod.yaml or --set.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/sdp03/taskflow-devops
+  tag: ""            # defaults to .Chart.AppVersion; CI sets this to the git SHA
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+app:
+  env: kubernetes
+  logLevel: INFO
+  # Used only when postgres.enabled=false. Put the full URL in an existing Secret
+  # under the key DATABASE_URL and name it here.
+  existingDatabaseSecret: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}    # e.g. eks.amazonaws.com/role-arn for IRSA
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8000"
+  prometheus.io/path: /metrics
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: taskflow.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+serviceMonitor:
+  enabled: false     # turn on if the Prometheus Operator (kube-prometheus-stack) is installed
+  interval: 15s
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# A simple single-replica PostgreSQL for demos and dev clusters.
+# For production use a managed database (e.g. Amazon RDS) and set postgres.enabled=false.
+postgres:
+  enabled: true
+  image: postgres:17-alpine
+  database: taskflow
+  username: taskflow
+  password: ""       # auto-generated on first install if empty
+  storage: 1Gi
+  storageClassName: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

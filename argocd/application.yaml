@@ -1,0 +1,29 @@
+# Argo CD watches this Git repo and keeps the cluster in sync with it (GitOps).
+# When CI commits a new image tag to values-dev.yaml, Argo CD rolls it out.
+#
+#   kubectl apply -n argocd -f argocd/application.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: taskflow-dev
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/sdp03/taskflow-devops.git
+    targetRevision: main
+    path: helm/taskflow
+    helm:
+      valueFiles:
+        - values-dev.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: taskflow
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

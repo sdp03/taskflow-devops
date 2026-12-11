@@ -1,0 +1,8 @@
+TaskFlow {{ .Values.image.tag | default .Chart.AppVersion }} is deployed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Open it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "taskflow.fullname" . }} 8080:{{ .Values.service.port }}
+  then visit http://localhost:8080
+
+Check health:
+  curl http://localhost:8080/readyz
