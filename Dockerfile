@@ -13,7 +13,10 @@ ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --upgrade pip
 
 COPY app/requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt \
+ # pip is only needed to install packages, not to run the app. Removing it also
+ # removes the libraries it bundles, which security scanners often flag.
+ && pip uninstall -y pip setuptools
 
 # ---------------------------------------------------------------------------
 # Stage 2: runtime - only the venv and the app code, running as a non-root user.
@@ -35,7 +38,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
 # Pick up OS security fixes released after the base image was built
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall -y pip setuptools
 
 RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home app \
