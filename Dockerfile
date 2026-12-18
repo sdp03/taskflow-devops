@@ -3,7 +3,7 @@
 # Stage 1: builder - install Python dependencies into a virtual environment.
 # Keeping build tools out of the final image makes it smaller and safer.
 # ---------------------------------------------------------------------------
-FROM python:3.13-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -21,7 +21,7 @@ RUN pip install -r /tmp/requirements.txt \
 # ---------------------------------------------------------------------------
 # Stage 2: runtime - only the venv and the app code, running as a non-root user.
 # ---------------------------------------------------------------------------
-FROM python:3.13-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.title="taskflow" \
